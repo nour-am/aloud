@@ -101,10 +101,11 @@ Top to bottom:
 
 | Change | Region | Waveform |
 |---|---|---|
-| Play/pause icon toggle, time labels, scrubber | that widget only | DU (fast, B/W) or GL16 for gray text |
+| Play/pause icon toggle | the button only | DU (fast, pure black/white) |
+| Seek, skip, chapter change, volume | progress block or bottom bar | GL16: they hold ink-gray text, and DU leaves gray pixels undrawn |
 | Screen-to-screen navigation | full screen | GL16/REAGL partial; flashing GC16 every 6th full repaint or when a cover is drawn |
 | Page change in a list | list area | GL16 partial |
-| Periodic progress tick while playing | time labels + scrubber | DU, once per second while the Player is on screen |
+| Periodic progress tick while playing | time labels + scrubber | GL16, once per second while the Player is on screen |
 | Screen is in screensaver/off | nothing | no drawing at all |
 
 The tick is skipped entirely when nothing visible changed (the displayed second and the

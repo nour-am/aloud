@@ -88,6 +88,8 @@ int player_step_frames_sync(Player *p, int max_out_frames);
 
 void player_get_snapshot(Player *p, PlayerSnapshot *snap);
 void player_clear_toast(Player *p);
+/* Show a one-line message on the Player screen until the next interaction. */
+void player_post_toast(Player *p, const char *msg);
 int player_save_position_now(Player *p);
 /* Save and drop the current book. Must be called before the Library's Book array is
  * rebuilt (lib_scan/lib_free), since the player holds a pointer into it. */

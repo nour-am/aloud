@@ -34,12 +34,16 @@ static int g_sig_pipe[2] = {-1, -1};
 
 #define SIG_BYTE_QUIT 1
 #define SIG_BYTE_FOREGROUND 2
+#define SIG_BYTE_BG_ACK 3
 
-/* SIGUSR2 = the launcher has given the screen back to us (D13); anything else = quit. */
+/* SIGUSR2 = the launcher has given the screen back to us (D13); SIGUSR1 = the launcher
+ * confirms it is restoring the Kindle UI after our background request; else = quit. */
 static void on_signal(int sig) {
     uint8_t b = SIG_BYTE_QUIT;
     if (sig == SIGUSR2) {
         b = SIG_BYTE_FOREGROUND;
+    } else if (sig == SIGUSR1) {
+        b = SIG_BYTE_BG_ACK;
     } else {
         g_quit_signal = 1;
     }
@@ -51,6 +55,12 @@ static void on_signal(int sig) {
 /* Background playback that stays paused this long exits, so a forgotten Aloud never
  * keeps memory or a Bluetooth stream around while the user reads (D13). */
 #define BG_IDLE_EXIT_MS (10 * 60 * 1000)
+
+/* How long the launcher has to confirm a background request. It answers before it
+ * starts restoring the Kindle UI, so this only covers signal delivery to a shell that
+ * sits in `wait`: milliseconds in practice. Without the confirmation nobody gives the
+ * screen back, and a silent Aloud would leave the Kindle looking frozen (issue #2). */
+#define BG_ACK_TIMEOUT_MS 3000
 
 /* Control FIFO for KUAL menu buttons ("toggle", "back", "fwd") while in the background.
  * A second, write-only descriptor of our own keeps poll() from seeing EOF (and spinning)
@@ -691,7 +701,17 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGHUP, &sa, NULL);
     sigaction(SIGUSR2, &sa, NULL);
-    signal(SIGUSR1, SIG_IGN); /* reserved for us -> launcher; never fatal to us */
+    sigaction(SIGUSR1, &sa, NULL);
+    /* A blocked-signal mask is inherited across exec. Whatever started the launcher
+     * (KUAL, a scriptlet runner, KOReader), we must still hear the launcher and SIGTERM. */
+    sigset_t unblock;
+    sigemptyset(&unblock);
+    sigaddset(&unblock, SIGINT);
+    sigaddset(&unblock, SIGTERM);
+    sigaddset(&unblock, SIGHUP);
+    sigaddset(&unblock, SIGUSR1);
+    sigaddset(&unblock, SIGUSR2);
+    (void)sigprocmask(SIG_UNBLOCK, &unblock, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     if (bench_file) {
@@ -807,6 +827,8 @@ int main(int argc, char **argv) {
     /* Background playback (D13): the stock UI owns screen and input, we only play. */
     bool in_bg = false;
     int64_t bg_paused_since = -1;
+    int64_t bg_ack_deadline = -1;  /* >= 0 while the launcher hasn't confirmed the hand-off */
+    bool bg_handoff_missed = false; /* we gave up waiting and took the screen back */
     Control ctl;
     control_open(&ctl, control_path);
     char status_last[600] = "";
@@ -880,6 +902,12 @@ int main(int argc, char **argv) {
                 if (timeout_ms < 0 || left < timeout_ms) timeout_ms = (int)left;
             }
         }
+        if (in_bg && bg_ack_deadline >= 0) {
+            /* One bounded wait per background request; no timer once it is confirmed. */
+            int64_t left = bg_ack_deadline - now_ms;
+            if (left < 0) left = 0;
+            if (timeout_ms < 0 || left < timeout_ms) timeout_ms = (int)left;
+        }
 
         int pr = poll(pfds, (nfds_t)nfds, timeout_ms);
         now_ms = monotonic_ms();
@@ -891,7 +919,7 @@ int main(int argc, char **argv) {
             break;
         }
 
-        if (pr == 0 && !snap.playing && has_been_playing) {
+        if (pr == 0 && !snap.playing && has_been_playing && bg_ack_deadline < 0) {
             player_housekeeping_tick(player, PLAYER_IDLE_SINK_CLOSE_MS + 1000);
             has_been_playing = false;
             continue;
@@ -900,15 +928,48 @@ int main(int argc, char **argv) {
         player_housekeeping_tick(player, elapsed_ms);
 
         bool want_foreground = false;
+        bool bg_acked = false;
         if (sig_slot >= 0 && (pfds[sig_slot].revents & POLLIN)) {
             uint8_t bytes[16];
             ssize_t n = read(g_sig_pipe[0], bytes, sizeof(bytes));
             bool quit = false;
             for (ssize_t i = 0; i < n; i++) {
                 if (bytes[i] == SIG_BYTE_FOREGROUND) want_foreground = true;
+                else if (bytes[i] == SIG_BYTE_BG_ACK) bg_acked = true;
                 else quit = true;
             }
             if (quit || g_quit_signal) break;
+        }
+
+        if (bg_acked && in_bg) {
+            bg_ack_deadline = -1; /* the launcher is restoring the Kindle UI */
+        } else if (bg_acked && bg_handoff_missed) {
+            /* The launcher answered after we had given up and is now putting the Kindle
+             * UI on screen: step aside after all, or we would keep the touchscreen grabbed
+             * underneath it. */
+            bg_handoff_missed = false;
+            player_clear_toast(player);
+            (void)player_save_position_now(player);
+            platform_release_input(plat);
+            player_set_background(player, true);
+            in_bg = true;
+            bg_paused_since = -1;
+            printf("aloud: background (launcher confirmed late)\n");
+            fflush(stdout);
+            status_last[0] = '\0';
+            status_write(status_path, player, status_last, sizeof(status_last));
+            continue;
+        }
+
+        if (in_bg && bg_ack_deadline >= 0 && now_ms >= bg_ack_deadline) {
+            /* Nobody is going to give the Kindle its screen back: return to the player
+             * instead of leaving a frozen picture with the status bar hidden. */
+            bg_ack_deadline = -1;
+            bg_handoff_missed = true;
+            want_foreground = true;
+            printf("aloud: launcher (pid %ld) did not confirm the background hand-off, "
+                   "staying in the foreground\n", (long)launcher_pid);
+            player_post_toast(player, "Background playback could not start \u2014 see aloud.log");
         }
 
         if (want_foreground && in_bg) {
@@ -936,6 +997,7 @@ int main(int argc, char **argv) {
             }
             in_bg = false;
             bg_paused_since = -1;
+            bg_ack_deadline = -1;
             player_set_background(player, false);
             printf("aloud: foreground\n");
             fflush(stdout);
@@ -1026,7 +1088,13 @@ int main(int argc, char **argv) {
                 fflush(stdout);
                 status_last[0] = '\0';
                 status_write(status_path, player, status_last, sizeof(status_last));
-                if (launcher_pid > 0) (void)kill(launcher_pid, SIGUSR1);
+                /* The launcher answers with SIGUSR1 before it restores the Kindle UI. If
+                 * it can't be reached at all, don't wait: take the screen straight back. */
+                bg_handoff_missed = false;
+                bg_ack_deadline = monotonic_ms() + BG_ACK_TIMEOUT_MS;
+                if (launcher_pid <= 0 || kill(launcher_pid, SIGUSR1) != 0) {
+                    bg_ack_deadline = monotonic_ms();
+                }
                 break;
             }
         }

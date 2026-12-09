@@ -25,6 +25,7 @@ while [ $# -gt 0 ]; do
 done
 EV="$ALOUD_TEST_RUN/events"
 trap 'echo fg >>"$EV"' USR2
+trap 'echo ack >>"$EV"' USR1
 trap 'echo term >>"$EV"; rm -f "$CTL"; exit 0' TERM
 mkfifo "$CTL" && exec 3<>"$CTL"
 echo started >>"$EV"
@@ -53,6 +54,8 @@ check "passcode flag stashed while Aloud owns the screen" '[ ! -e "$T/passwd" ]'
 touch "$T/run/go_bg"
 wait_for '[ -f "$T/run/aloud.bg" ]'
 check "background: launcher marks bg" '[ -f "$T/run/aloud.bg" ]'
+wait_for 'grep -q "^ack" "$EV"'
+check "background: launcher confirms the hand-off to aloud" 'grep -q "^ack" "$EV"'
 check "background: passcode lock restored for the reader" '[ -e "$T/passwd" ]'
 check "background: launcher still running" 'kill -0 $LPID 2>/dev/null'
 

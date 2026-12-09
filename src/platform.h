@@ -9,8 +9,8 @@
 
 typedef enum {
     ALOUD_WFM_NONE = 0,
-    ALOUD_WFM_DU,         /* Fast monochrome update (play icon toggle, time tick, scrubber) */
-    ALOUD_WFM_GL16,       /* Non-flashing 16-gray partial update (lists, sheets) */
+    ALOUD_WFM_DU,         /* Fast update to pure black/white only: gray pixels are not drawn (play icon toggle) */
+    ALOUD_WFM_GL16,       /* Non-flashing 16-gray partial update (lists, sheets, time labels, scrubber) */
     ALOUD_WFM_GC16_FLASH  /* Flashing 16-gray full fidelity update (covers, every 6th full repaint) */
 } AloudWaveform;
 
