@@ -49,7 +49,7 @@ package (`documents/` or `extensions/aloud/bin/`):
 | **Status bar hidden** | No clock/battery bar is drawn over the Library or Chapters headers, even after the clock ticks over a minute; it reappears after Exit. If it still shows, put e.g. `6` in `extensions/aloud/state/top_inset_mm.txt` to lay Aloud out below it. | [ ] |
 | **Launch from KUAL** | Launching from KUAL / KUALA / KUAL Next opens Aloud and prevents second-instance launch. | [ ] |
 | **Touch & Rotation** | Taps hit exact buttons in Upright, Upside-Down, and Landscape orientations (including KT4 lift quirk and Oasis page-turn buttons). | [ ] |
-| **Waveform quality** | Play/Pause and minute ticks update with fast non-flashing `DU`; sheets and page flips use `GL16`; cover loads flash cleanly with `GC16`. | [ ] |
+| **Waveform quality** | Play/Pause button updates with fast non-flashing `DU`; the progress tick, seeks, sheets and page flips use `GL16` (the gray remaining time must stay readable after every tick); cover loads flash cleanly with `GC16`. | [ ] |
 | **M4B playback** | Single-file `.m4b` displays embedded chapters, embedded cover art (dithered), and accurate chapter scrubbing. | [ ] |
 | **MP3 folder playback** | Multi-file `.mp3` folder orders chapters naturally (`1, 2, …, 10`), transitions seamlessly across file boundaries, and displays `cover.jpg`. | [ ] |
 | **Speed control** | `0.75×` through `3.0×` changes speech tempo without pitch distortion (`sonic`) and scales "hours left" on the Player screen. | [ ] |
@@ -93,6 +93,11 @@ Install the new build, open a long M4B in Aloud, play it, then:
 
 - [ ] **Hand-off:** tap **Play in background**. The Kindle screen you launched from comes
   back (status bar visible), audio keeps playing without a gap.
+- [ ] **Hand-off can't strand the Kindle (issue #2):** over SSH, `kill -STOP $(cat
+  /var/tmp/aloud.pid)`, then tap **Play in background**. Within ~3 s the player comes back
+  with "Background playback could not start" and `aloud.log` says `did not confirm the
+  background hand-off`; touch still works. Then `kill -CONT` the same pid: the Kindle
+  screen returns and audio keeps playing (`aloud.log`: `launcher confirmed late`).
 - [ ] **Reading while listening:** open a book in the stock reader and turn ~30 pages,
   open the dictionary once, change font size once. Page turns must feel exactly as fast as
   with Aloud closed; audio must not stutter.

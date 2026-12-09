@@ -915,6 +915,13 @@ void player_clear_toast(Player *p) {
     pthread_mutex_unlock(&p->mu);
 }
 
+void player_post_toast(Player *p, const char *msg) {
+    if (!p || !msg) return;
+    pthread_mutex_lock(&p->mu);
+    snprintf(p->toast, sizeof(p->toast), "%s", msg);
+    pthread_mutex_unlock(&p->mu);
+}
+
 void player_unload_book(Player *p) {
     if (!p) return;
     pthread_mutex_lock(&p->mu);

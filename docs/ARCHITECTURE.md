@@ -286,6 +286,17 @@ they cost nothing.
   contention +5 still leaves ~25 % of the core, many times what decoding needs, and the
   mixer buffers seconds, so the reader always wins without audio dropouts.
 
+**Confirmed hand-off (issue #2, 2026-12-09).** The launcher answers the `SIGUSR1` with
+a `SIGUSR1` of its own *before* it starts restoring the UI. If aloud hears nothing for
+3 s (the launcher is gone, or was started with the signal ignored or blocked, which a
+shell cannot undo), nobody will ever give the screen back, so aloud re-grabs input,
+repaints the player and shows "Background playback could not start" instead of
+leaving a frozen picture with the status bar hidden. A confirmation that arrives after
+that still wins: the launcher is then painting the Kindle UI, so aloud steps aside. The
+wait is one bounded `poll()` timeout per request; nothing runs once it is confirmed.
+aloud also unblocks its own signals at start, and the launcher logs the signal masks it
+inherited (`aloud.log`: `launcher signals SigBlk/SigIgn/SigCgt`).
+
 **Coming back.** Opening Aloud again (KUAL or the scriptlet) finds `/var/tmp/aloud.bg`
 and sends `SIGUSR2` to the running launcher instead of starting a second instance; the
 launcher takes the screen (passcode stash, fb dump, status bar off) and only then sends

@@ -633,25 +633,47 @@ static void test_ui_and_golden_screens(const char *fixture_dir, const char *font
         CHECK(chosen.book && strstr(chosen.book->title, "Kindred"), "opened Kindred");
     }
 
-    /* Tap Play button -> surgical DU refresh on play button + progress (NOT full screen!). */
+    /* Tap Play button -> surgical DU refresh of the black-and-white button (NOT full screen!). */
     AloudInputEvent tap_play = {
         .type = ALOUD_EV_TAP,
         .x = ui.hit_play_pause.x + ui.hit_play_pause.w / 2,
         .y = ui.hit_play_pause.y + ui.hit_play_pause.h / 2
     };
     CHECK(ui_handle_event(&ui, tap_play, &rect, &wfm), "tap play handled");
-    CHECK(wfm == ALOUD_WFM_DU, "play toggle uses fast DU waveform");
+    /* Kindred had a saved position, so resuming rewinds 2 s: the time labels move and
+     * the gray remaining time must be redrawn with GL16, not DU (issue #2). */
+    CHECK(wfm == ALOUD_WFM_GL16, "resume that moves the time labels uses GL16");
     CHECK(rect.h < canvas.height / 2, "play toggle refreshes only partial region (%d px < %d px)",
           rect.h, canvas.height / 2);
+    /* Pausing leaves the displayed second alone: only the black-and-white button changes. */
+    CHECK(ui_handle_event(&ui, tap_play, &rect, &wfm) && wfm == ALOUD_WFM_DU,
+          "pause toggle uses fast DU waveform");
+    CHECK(rect.x == ui.hit_play_pause.x && rect.y == ui.hit_play_pause.y &&
+          rect.w == ui.hit_play_pause.w && rect.h == ui.hit_play_pause.h,
+          "DU refresh covers the play button only (no gray text inside)");
+    CHECK(ui_handle_event(&ui, tap_play, &rect, &wfm), "tap play again handled");
 
     /* Calling ui_on_player_tick when the displayed second hasn't changed is a no-op;
-     * advancing 1 second triggers a fast DU partial refresh of the progress block. */
+     * advancing 1 second repaints the progress block. It holds ink-gray text (remaining
+     * time, book line), which DU cannot draw: issue #2, the seconds vanished on a PW 12th gen. */
     CHECK(!ui_on_player_tick(&ui, &rect, &wfm), "second tick skipped when displayed second unchanged");
     for (int i = 0; i < 25; i++) {
         (void)player_step_frames_sync(player, PLAYER_CHUNK_FRAMES);
     }
-    CHECK(ui_on_player_tick(&ui, &rect, &wfm) && wfm == ALOUD_WFM_DU,
-          "1-second playback advance refreshes progress block with DU");
+    CHECK(ui_on_player_tick(&ui, &rect, &wfm) && wfm == ALOUD_WFM_GL16,
+          "1-second playback advance refreshes progress block with GL16 (gray text)");
+    CHECK(rect.y == ui.region_progress.y && rect.h == ui.region_progress.h,
+          "progress tick refreshes only the progress block");
+
+    /* A toast (e.g. the background hand-off fallback) is painted once, not on every tick. */
+    player_post_toast(player, "Background playback could not start");
+    CHECK(ui_on_player_tick(&ui, &rect, &wfm) && rect.h == canvas.height,
+          "a new toast repaints the player screen");
+    CHECK(!ui_on_player_tick(&ui, &rect, &wfm),
+          "a toast already on screen costs no further repaint");
+    player_clear_toast(player);
+    CHECK(ui_on_player_tick(&ui, &rect, &wfm) && rect.h == canvas.height,
+          "a dismissed toast is erased from the screen");
 
     /* Tap Speed button -> opens Speed bottom sheet with GL16 partial update. */
     AloudInputEvent tap_speed = {
@@ -678,7 +700,7 @@ static void test_ui_and_golden_screens(const char *fixture_dir, const char *font
           "PW5 progress block (%d..%d) does not overlap transport button (y=%d)",
           ui.region_progress.y, ui.region_progress.y + ui.region_progress.h, ui.hit_play_pause.y);
 
-    /* Drag/swipe across the scrubber bar -> seeks immediately to release X and updates with DU. */
+    /* Drag/swipe across the scrubber bar -> seeks immediately to release X; gray labels need GL16. */
     AloudInputEvent drag_scrub = {
         .type = ALOUD_EV_SWIPE_RIGHT,
         .start_x = ui.hit_scrubber.x + 20,
@@ -686,8 +708,17 @@ static void test_ui_and_golden_screens(const char *fixture_dir, const char *font
         .x = ui.hit_scrubber.x + (ui.hit_scrubber.w * 3) / 4,
         .y = ui.hit_scrubber.y + ui.hit_scrubber.h / 2
     };
-    CHECK(ui_handle_event(&ui, drag_scrub, &rect, &wfm) && wfm == ALOUD_WFM_DU,
-          "scrubber drag seeks immediately and refreshes progress with DU");
+    CHECK(ui_handle_event(&ui, drag_scrub, &rect, &wfm) && wfm == ALOUD_WFM_GL16,
+          "scrubber drag seeks immediately and refreshes progress with GL16");
+    if (ui.has_volume_control) {
+        AloudInputEvent tap_vol = {
+            .type = ALOUD_EV_TAP,
+            .x = ui.hit_vol_down.x + ui.hit_vol_down.w / 2,
+            .y = ui.hit_vol_down.y + ui.hit_vol_down.h / 2
+        };
+        CHECK(ui_handle_event(&ui, tap_vol, &rect, &wfm) && wfm == ALOUD_WFM_GL16,
+              "volume tap refreshes the gray percentage with GL16");
+    }
     player_get_snapshot(player, &snap);
     CHECK(snap.chapter_pos_ms > (snap.chapter_dur_ms * 60) / 100,
           "scrubber drag jumped to ~75%% of chapter (%lld / %lld ms)",

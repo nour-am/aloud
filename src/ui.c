@@ -64,6 +64,13 @@ void ui_format_hours_left_ms(int64_t ms, char *out, size_t cap) {
     }
 }
 
+/* The progress block and the bottom bar hold ink-gray text (remaining time, book line,
+ * volume) and the rule-gray track. DU only drives pixels to pure black or white, so gray
+ * glyphs redrawn with it are erased and never come back (seen on a PW 12th gen: "-29:"
+ * with the seconds missing). Anything that repaints those regions needs a 16-level
+ * waveform; DU stays reserved for the black-and-white play button (DESIGN.md). */
+#define WFM_GRAY_TEXT ALOUD_WFM_GL16
+
 static void format_speed_label(int speed_x100, bool with_prefix, char *out, size_t cap) {
     int whole = speed_x100 / 100;
     int frac = speed_x100 % 100;
@@ -106,6 +113,7 @@ int ui_init(Ui *ui, Canvas *canvas, TextSystem *text, Library *library,
     ui->screen = UI_SCREEN_LIBRARY;
     ui->sheet = UI_SHEET_NONE;
     ui->last_drawn_second = -1;
+    ui->last_drawn_toast[0] = '\0';
     ui->last_drawn_sleep_min = -1;
     snprintf(ui->library_dir, sizeof(ui->library_dir), "/mnt/us/audiobooks");
     snprintf(ui->browse_dir, sizeof(ui->browse_dir), "/mnt/us");
@@ -1154,6 +1162,7 @@ static void render_player_screen(Ui *ui) {
     ui->last_drawn_second = (int)(snap.book_pos_ms / 1000);
     ui->last_drawn_sleep_min = (snap.sleep_rem_ms > 0) ? (int)((snap.sleep_rem_ms + 59999) / 60000) : 0;
     ui->last_drawn_playing = snap.playing;
+    snprintf(ui->last_drawn_toast, sizeof(ui->last_drawn_toast), "%s", snap.toast);
 }
 
 static void render_chapters_screen(Ui *ui) {
@@ -1539,7 +1548,7 @@ bool ui_handle_event(Ui *ui, AloudInputEvent ev, AloudRect *out_rect, AloudWavef
                                                  ui->region_progress.x, ui->region_progress.y,
                                                  ui->region_progress.w);
                     if (out_rect) *out_rect = ui->region_progress;
-                    if (out_wfm) *out_wfm = ALOUD_WFM_DU;
+                    if (out_wfm) *out_wfm = WFM_GRAY_TEXT;
                     return true;
                 }
             }
@@ -1553,7 +1562,7 @@ bool ui_handle_event(Ui *ui, AloudInputEvent ev, AloudRect *out_rect, AloudWavef
                                              ui->region_progress.x, ui->region_progress.y,
                                              ui->region_progress.w);
                 if (out_rect) *out_rect = ui->region_progress;
-                if (out_wfm) *out_wfm = ALOUD_WFM_DU;
+                if (out_wfm) *out_wfm = WFM_GRAY_TEXT;
                 return true;
             }
             return false;
@@ -1753,14 +1762,22 @@ bool ui_handle_event(Ui *ui, AloudInputEvent ev, AloudRect *out_rect, AloudWavef
                 if (out_wfm) *out_wfm = ALOUD_WFM_GL16;
                 return true;
             }
-            /* Surgical DU refresh on the play/pause button (+ progress if rewind happened). */
+            /* Surgical DU refresh of the black-and-white play/pause button. The progress
+             * block joins in only when its time moved (resume rewind), and then the gray
+             * labels need GL16. */
             render_play_button_only(ui, snap.playing);
-            ui->last_drawn_second = (int)(snap.book_pos_ms / 1000);
+            int now_second = (int)(snap.book_pos_ms / 1000);
+            if (now_second == ui->last_drawn_second) {
+                if (out_rect) *out_rect = ui->region_play_btn;
+                if (out_wfm) *out_wfm = ALOUD_WFM_DU;
+                return true;
+            }
+            ui->last_drawn_second = now_second;
             render_player_progress_block(ui, &snap,
                                          ui->region_progress.x, ui->region_progress.y,
                                          ui->region_progress.w);
             if (out_rect) *out_rect = canvas_rect_union(ui->region_play_btn, ui->region_progress);
-            if (out_wfm) *out_wfm = ALOUD_WFM_DU;
+            if (out_wfm) *out_wfm = WFM_GRAY_TEXT;
             return true;
         }
 
@@ -1780,7 +1797,7 @@ bool ui_handle_event(Ui *ui, AloudInputEvent ev, AloudRect *out_rect, AloudWavef
                                              ui->region_progress.x, ui->region_progress.y,
                                              ui->region_progress.w);
                 if (out_rect) *out_rect = ui->region_progress;
-                if (out_wfm) *out_wfm = ALOUD_WFM_DU;
+                if (out_wfm) *out_wfm = WFM_GRAY_TEXT;
                 return true;
             }
         }
@@ -1805,7 +1822,7 @@ bool ui_handle_event(Ui *ui, AloudInputEvent ev, AloudRect *out_rect, AloudWavef
                                          ui->region_progress.x, ui->region_progress.y,
                                          ui->region_progress.w);
             if (out_rect) *out_rect = ui->region_progress;
-            if (out_wfm) *out_wfm = ALOUD_WFM_DU;
+            if (out_wfm) *out_wfm = WFM_GRAY_TEXT;
             return true;
         }
 
@@ -1839,7 +1856,7 @@ bool ui_handle_event(Ui *ui, AloudInputEvent ev, AloudRect *out_rect, AloudWavef
                                      ui->region_bottom_bar.x, ui->region_bottom_bar.y,
                                      ui->region_bottom_bar.w, ui->region_bottom_bar.h);
             if (out_rect) *out_rect = ui->region_bottom_bar;
-            if (out_wfm) *out_wfm = ALOUD_WFM_DU;
+            if (out_wfm) *out_wfm = WFM_GRAY_TEXT;
             return true;
         }
     }
@@ -1855,8 +1872,11 @@ bool ui_on_player_tick(Ui *ui, AloudRect *out_rect, AloudWaveform *out_wfm) {
     player_get_snapshot(ui->player, &snap);
 
     /* If the background audio thread changed playing state (e.g. failed to open sink,
-     * sleep timer expired, or finished book) or posted a toast, repaint the Player screen! */
-    if (snap.playing != ui->last_drawn_playing || snap.toast[0] != '\0') {
+     * sleep timer expired, or finished book) or the toast on screen is no longer the
+     * current one (posted or dismissed), repaint the Player screen. A toast that is
+     * already drawn must not cost a full repaint every second while audio plays. */
+    if (snap.playing != ui->last_drawn_playing ||
+        strcmp(snap.toast, ui->last_drawn_toast) != 0) {
         clear_hit_boxes(ui);
         render_player_screen(ui);
         if (out_rect) *out_rect = (AloudRect){0, 0, ui->canvas->width, ui->canvas->height};
@@ -1888,6 +1908,6 @@ bool ui_on_player_tick(Ui *ui, AloudRect *out_rect, AloudWaveform *out_wfm) {
     }
 
     if (out_rect) *out_rect = dirty;
-    if (out_wfm) *out_wfm = ALOUD_WFM_DU;
+    if (out_wfm) *out_wfm = WFM_GRAY_TEXT;
     return true;
 }

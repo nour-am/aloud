@@ -7,6 +7,9 @@
 # Background playback (ARCHITECTURE.md D13): this script stays alive next to aloud
 # and owns every change to the Kindle UI.
 #   aloud  --SIGUSR1--> launcher  "I let go of screen and input": give the Kindle UI back.
+#   launcher --SIGUSR1--> aloud   "got it, restoring the Kindle UI". Without this answer
+#                                 within 3 s aloud takes the screen back, so a lost
+#                                 request can never leave the Kindle frozen on our page.
 #   launcher --SIGUSR2--> aloud   "the screen is yours again" (after another launch).
 #
 # Usage: aloud.sh [--choose-folder]                    open Aloud (or bring it to the front)
@@ -149,6 +152,9 @@ give_back_screen() {
 on_background() {
   [ "$MODE" = "fg" ] || return
   MODE=bg
+  # Confirm first: restoring the UI below can take seconds, and aloud only waits 3 s
+  # before it assumes the request was lost and draws again.
+  [ -n "$ALOUD_PID" ] && kill -USR1 "$ALOUD_PID" 2>/dev/null
   give_back_screen
   touch "$BG_FLAG"
   echo "aloud: background $(date)" >>"$ALOUD_LOG"
@@ -218,6 +224,12 @@ fi
 # Helpers run from /mnt/us: a /var/tmp copy failed to start on device (2026-11-03).
 HELPER_DIR="$ALOUD_DIR/bin"
 echo "aloud: launch $(date) helpers=$HELPER_DIR top_inset_mm=$TOP_INSET_MM" >>"$ALOUD_LOG"
+# A shell can't trap a signal it was started with ignored or blocked, and the background
+# hand-off depends on USR1/USR2 (bits 0x200/0x800 of these masks). Record what we
+# inherited from whatever launched us, once, so a failed hand-off can be diagnosed.
+if [ -r "/proc/$$/status" ]; then
+  echo "aloud: launcher signals $(grep -E '^Sig(Blk|Ign|Cgt):' "/proc/$$/status" 2>/dev/null | tr -s '\t\n' '  ')" >>"$ALOUD_LOG"
+fi
 
 # Run Aloud (loads user's chosen folder from state/library_dir.txt, or prompts on first
 # run). In the background so this shell can handle USR1/USR2: a trapped signal makes
