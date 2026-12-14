@@ -297,6 +297,19 @@ wait is one bounded `poll()` timeout per request; nothing runs once it is confir
 aloud also unblocks its own signals at start, and the launcher logs the signal masks it
 inherited (`aloud.log`: `launcher signals SigBlk/SigIgn/SigCgt`).
 
+**A launcher that can always hear (2026-12-09).** Ignored signals and the blocked-signal
+mask survive `exec`, so the launcher inherits them from whatever started it (the
+scriptlet runner, KUAL's JVM, KOReader), and a shell can neither unblock a signal nor
+trap one that was ignored at its start. When the launcher re-executes itself from
+`/var/tmp` it therefore goes through `aloud --reset-signals-exec <script>`, which
+unblocks SIGUSR1/SIGUSR2, resets them to their default action and then `execv`s the
+script (through `/bin/sh` if the copy isn't directly executable). Nothing else is
+touched. `aloud --probe` is asked first; if the binary can't run, the launcher falls
+back to the plain re-exec. `tests/test_handoff.sh` runs the real main loop against the
+real launcher on a host and covers: confirmed, started with the signals ignored,
+started with them blocked, a launcher that can't hear (3 s fallback), a late answer and
+a dead launcher.
+
 **Coming back.** Opening Aloud again (KUAL or the scriptlet) finds `/var/tmp/aloud.bg`
 and sends `SIGUSR2` to the running launcher instead of starting a second instance; the
 launcher takes the screen (passcode stash, fb dump, status bar off) and only then sends

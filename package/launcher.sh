@@ -70,10 +70,19 @@ fi
 
 # 3. Re-exec from a per-launch copy in /var/tmp so no shell fd is held open on the
 #    /mnt/us vfat mount (and a second launch never rewrites a script that is running).
+#    The re-exec goes through the aloud binary, which makes SIGUSR1/SIGUSR2 deliverable
+#    again first: a shell can't trap a signal that whatever started us (scriptlet runner,
+#    KUAL's JVM) left blocked or ignored, and without USR1 "Play in background" could
+#    never hand the screen back (issue #2).
 if [ -z "$ALOUD_REEXEC" ] && [ -d "$RUN_DIR" ]; then
   tmp_script="$RUN_DIR/aloud-launcher-$$.sh"
   if cp -f "$0" "$tmp_script" 2>/dev/null && chmod +x "$tmp_script" 2>/dev/null; then
     export ALOUD_REEXEC=1
+    # Probe first: a failed `exec` would end this shell, and if the binary can't run
+    # here we still want the plain re-exec (and its error in the log) below.
+    if "$ALOUD_BIN" --probe >/dev/null 2>&1; then
+      exec "$ALOUD_BIN" --reset-signals-exec "$tmp_script" "$@"
+    fi
     exec "$tmp_script" "$@"
   fi
 fi

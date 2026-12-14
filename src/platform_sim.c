@@ -236,6 +236,9 @@ int platform_write_png(const Canvas *c, const char *png_path) {
 
 #ifndef ALOUD_KINDLE_BUILD
 
+#include <fcntl.h>
+#include <unistd.h>
+
 struct Platform {
     int width;
     int height;
@@ -243,6 +246,14 @@ struct Platform {
     int refresh_count;
     AloudWaveform last_wfm;
     AloudRect last_rect;
+    /* Scripted touches for tests/test_handoff.sh, which runs the real main loop next to
+     * the real launcher on a host: lines of "tap X Y" written to the FIFO named by
+     * ALOUD_SIM_INPUT. Like the evdev devices on a Kindle, the FIFO is not listened to
+     * while input is released (background playback). */
+    int script_fd;
+    bool input_released;
+    char script_buf[128];
+    size_t script_len;
 };
 
 int platform_init(Platform **out, int sim_w, int sim_h, int sim_dpi) {
@@ -252,11 +263,23 @@ int platform_init(Platform **out, int sim_w, int sim_h, int sim_dpi) {
     p->width = (sim_w > 0) ? sim_w : 1236;
     p->height = (sim_h > 0) ? sim_h : 1648;
     p->dpi = (sim_dpi > 0) ? sim_dpi : 300;
+    p->script_fd = -1;
+    const char *script = getenv("ALOUD_SIM_INPUT");
+    if (script && script[0]) {
+        /* O_RDWR: never EOF (and never a spinning poll) when a writer closes. */
+        p->script_fd = open(script, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (p->script_fd < 0) {
+            fprintf(stderr, "aloud-sim: cannot open ALOUD_SIM_INPUT %s: %s\n", script,
+                    strerror(errno));
+        }
+    }
     *out = p;
     return 0;
 }
 
 void platform_free(Platform *plat) {
+    if (!plat) return;
+    if (plat->script_fd >= 0) close(plat->script_fd);
     free(plat);
 }
 
@@ -286,24 +309,46 @@ int platform_refresh(Platform *plat, const Canvas *c, AloudRect r, AloudWaveform
 }
 
 void platform_release_input(Platform *plat) {
-    (void)plat;
+    if (plat) plat->input_released = true;
 }
 
 int platform_take_display(Platform *plat) {
-    return plat ? 0 : -EINVAL;
-}
-
-int platform_get_input_fds(Platform *plat, int *fds_out, int max_fds) {
-    (void)plat;
-    (void)fds_out;
-    (void)max_fds;
+    if (!plat) return -EINVAL;
+    plat->input_released = false;
     return 0;
 }
 
+int platform_get_input_fds(Platform *plat, int *fds_out, int max_fds) {
+    if (!plat || !fds_out || max_fds < 1) return 0;
+    if (plat->script_fd < 0 || plat->input_released) return 0;
+    fds_out[0] = plat->script_fd;
+    return 1;
+}
+
 bool platform_poll_event(Platform *plat, AloudInputEvent *out_ev) {
-    (void)plat;
     if (out_ev) memset(out_ev, 0, sizeof(*out_ev));
-    return false;
+    if (!plat || !out_ev || plat->script_fd < 0 || plat->input_released) return false;
+    for (;;) {
+        char *nl = memchr(plat->script_buf, '\n', plat->script_len);
+        if (nl) {
+            *nl = '\0';
+            int x = 0, y = 0;
+            bool is_tap = (sscanf(plat->script_buf, "tap %d %d", &x, &y) == 2);
+            size_t used = (size_t)(nl - plat->script_buf) + 1;
+            memmove(plat->script_buf, plat->script_buf + used, plat->script_len - used);
+            plat->script_len -= used;
+            if (!is_tap) continue; /* unknown line: skip it */
+            out_ev->type = ALOUD_EV_TAP;
+            out_ev->x = out_ev->start_x = x;
+            out_ev->y = out_ev->start_y = y;
+            return true;
+        }
+        if (plat->script_len >= sizeof(plat->script_buf)) plat->script_len = 0; /* junk */
+        ssize_t n = read(plat->script_fd, plat->script_buf + plat->script_len,
+                         sizeof(plat->script_buf) - plat->script_len);
+        if (n <= 0) return false;
+        plat->script_len += (size_t)n;
+    }
 }
 
 #endif /* !ALOUD_KINDLE_BUILD */

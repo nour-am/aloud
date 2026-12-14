@@ -624,7 +624,51 @@ static void present(Platform *plat, const Canvas *full, const Canvas *view, int 
     platform_refresh(plat, full, r, wfm);
 }
 
+/* `aloud --reset-signals-exec SCRIPT [ARGS...]`: run the launcher script with SIGUSR1 and
+ * SIGUSR2 deliverable. Whatever starts the launcher (a scriptlet runner, KUAL's JVM,
+ * KOReader) hands down its own blocked-signal mask and ignored signals across exec, and
+ * a shell can neither unblock a signal nor trap one that was ignored when it started. A
+ * launcher that can't hear SIGUSR1 never gives the Kindle UI back (issue #2), so the
+ * launcher re-executes itself through here first. Only the two hand-off signals are
+ * touched; everything else is passed on as inherited. Never returns on success. */
+static int reset_signals_exec(int argc, char **argv) {
+    if (argc < 1) {
+        fprintf(stderr, "aloud: --reset-signals-exec needs a script\n");
+        return 2;
+    }
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGUSR2);
+    (void)sigprocmask(SIG_UNBLOCK, &set, NULL);
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof(dfl));
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    (void)sigaction(SIGUSR1, &dfl, NULL);
+    (void)sigaction(SIGUSR2, &dfl, NULL);
+
+    execv(argv[0], argv);
+    /* Not directly executable (no exec bit on this mount, no #! line): ask the shell. */
+    char **sh_argv = calloc((size_t)argc + 2, sizeof(*sh_argv));
+    if (sh_argv) {
+        sh_argv[0] = "sh";
+        for (int i = 0; i < argc; i++) sh_argv[i + 1] = argv[i];
+        execv("/bin/sh", sh_argv);
+    }
+    fprintf(stderr, "aloud: cannot run %s: %s\n", argv[0], strerror(errno));
+    return 127;
+}
+
 int main(int argc, char **argv) {
+    /* The launcher asks "can this binary run here?" before it re-executes through us. */
+    if (argc >= 2 && strcmp(argv[1], "--probe") == 0) {
+        return 0;
+    }
+    if (argc >= 2 && strcmp(argv[1], "--reset-signals-exec") == 0) {
+        return reset_signals_exec(argc - 2, argv + 2);
+    }
+
     const char *library_dir = "/mnt/us/audiobooks";
     bool explicit_lib = false;
     bool choose_folder = false;
