@@ -5,6 +5,23 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-14
+
+### Fixed
+
+- "Play in background" could leave the Kindle stuck on Aloud's page until a forced
+  restart (reported on a Paperwhite 12th gen, [#2](https://github.com/nour-am/aloud/issues/2)).
+  The launcher now confirms the hand-off; without a confirmation Aloud returns to the
+  player after 3 seconds and says so, instead of freezing.
+- Background playback now also works when Aloud is started by something that blocks or
+  ignores the signals the hand-off uses: the launcher resets them before it starts.
+- The remaining time, volume and other gray labels could go blank while playing. They
+  are now refreshed with a waveform that can draw gray.
+
+### Changed
+
+- A message that is already on screen no longer causes a full repaint every second.
+
 ## [0.1.0] - 2026-11-15
 
 First public release.
@@ -25,5 +42,6 @@ First public release.
   Chinese/Japanese font packs.
 - On-device diagnostics, audio test and performance measurement from KUAL.
 
-[Unreleased]: https://github.com/nour-am/aloud/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/nour-am/aloud/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/nour-am/aloud/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nour-am/aloud/releases/tag/v0.1.0
