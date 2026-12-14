@@ -85,7 +85,8 @@ KUAL is optional. Using KOReader? Copy `extensions/aloud/koreader/aloud.koplugin
 | Kindle | Audio | Status |
 | --- | --- | --- |
 | Paperwhite 5 | Bluetooth | ✅ Tested (FW 5.19.2) |
-| Kindle 8th gen+, Paperwhite 4 & 6, Oasis, Scribe, Colorsoft | Bluetooth | Should work, please [report](https://github.com/nour-am/aloud/issues/new?template=device_report.yml) |
+| Paperwhite 4 | Bluetooth | ✅ Reported working (FW 5.13.3) |
+| Kindle 8th gen+, Paperwhite 6, Oasis, Scribe, Colorsoft | Bluetooth | Should work, please [report](https://github.com/nour-am/aloud/issues/new?template=device_report.yml) |
 | Kindle Touch | Jack, speaker | Should work, please report |
 | Paperwhite 1–3, Voyage, Kindle 7th gen | — | No audio hardware |
 
@@ -108,7 +109,7 @@ host to generate test files. Works on macOS and Linux.
 ./scripts/fetch-deps.sh            # pinned FBInk, FFmpeg, sonic, stb and fonts
 ./scripts/build-ffmpeg.sh host
 ./scripts/build-ffmpeg.sh kindle
-make test                          # 237 unit and integration checks
+make test                          # unit, integration and launcher hand-off tests
 make package                       # → dist/aloud-<version>.zip + font packs
 ```
 

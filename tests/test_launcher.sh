@@ -18,6 +18,9 @@ echo 1 > "$T/passwd"
 
 cat > "$T/ext/bin/aloud" <<'EOF'
 #!/bin/bash
+# The launcher re-executes itself through the real binary to reset its signals.
+[ "$1" = "--probe" ] && exit 0
+if [ "$1" = "--reset-signals-exec" ]; then shift; exec "$@"; fi
 LP=; CTL=
 while [ $# -gt 0 ]; do
   case "$1" in --launcher-pid) LP=$2; shift ;; --control) CTL=$2; shift ;; esac

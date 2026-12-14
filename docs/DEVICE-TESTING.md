@@ -93,6 +93,10 @@ Install the new build, open a long M4B in Aloud, play it, then:
 
 - [ ] **Hand-off:** tap **Play in background**. The Kindle screen you launched from comes
   back (status bar visible), audio keeps playing without a gap.
+- [ ] **Launcher can hear the hand-off:** `aloud.log` has a `launcher signals` line for
+  this launch. In `SigBlk` and `SigIgn`, bits `0x200` (USR1) and `0x800` (USR2) must be
+  clear; in `SigCgt` they must be set. Check once per way of launching (library
+  scriptlet, KUAL).
 - [ ] **Hand-off can't strand the Kindle (issue #2):** over SSH, `kill -STOP $(cat
   /var/tmp/aloud.pid)`, then tap **Play in background**. Within ~3 s the player comes back
   with "Background playback could not start" and `aloud.log` says `did not confirm the

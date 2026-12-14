@@ -1,4 +1,4 @@
-VERSION ?= 0.1.0
+VERSION ?= 0.1.1
 
 HOST_CC ?= clang
 ARM_CC  := ./tools/arm-cc
@@ -73,10 +73,11 @@ build/host/aloud-sim: $(CORE_SRCS) src/main.c src/demo.c src/demo.h build/host/s
 		$(CORE_SRCS) src/main.c src/demo.c build/host/sonic.o \
 		$(HOST_FFMPEG_LIB) $(HOST_LDFLAGS) -o $@
 
-test: build/host/test_aloud
+test: build/host/test_aloud build/host/aloud-sim
 	./tests/gen_fixtures.sh build/test-fixtures
 	./build/host/test_aloud build/test-fixtures third_party/fonts
 	sh tests/test_launcher.sh
+	sh tests/test_handoff.sh build/test-fixtures third_party/fonts
 
 sim: build/host/aloud-sim
 	./tests/gen_fixtures.sh build/test-fixtures
